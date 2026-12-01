@@ -51,6 +51,25 @@ shinyUI(
             }
           }, true);
         });
+
+        // Skrollar till ett kort efter att en delad länk återställt ett urval
+        // (se Prognos-fliken) - väntar på att diagrammet i fråga hunnit rita
+        // om sig innan det skrollas dit, annars hinner inte sidans layout
+        // (korthöjder m.m.) sätta sig än. setTimeout är ett skyddsnät ifall
+        // outputet redan hann rendera innan meddelandet kom fram.
+        Shiny.addCustomMessageHandler('rd_scrolla_till', function(payload) {
+          var gjort = false;
+          function skrolla() {
+            if (gjort) return;
+            gjort = true;
+            var el = document.getElementById(payload.kort_id);
+            if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+          }
+          $(document).one('shiny:value', function(e) {
+            if (e.target.id === payload.output_id) skrolla();
+          });
+          setTimeout(skrolla, 1500);
+        });
       "))
     ),
 
@@ -281,7 +300,7 @@ shinyUI(
                                            value = min(10, prognos_ar_max_framat),
                                            step = 1, sep = '', width = '320px'))),
                        girafeOutput('fig_prognos_kommuner', height = '620px')),
-                   div(class = 'rd-card',
+                   div(class = 'rd-card', id = 'prognos_senaste_card',
                        h2(textOutput('rubrik_prognos_senaste', inline = TRUE)),
                        p(class = 'rd-subtitle',
                          'Heldragen linje visar faktiskt utfall (hela den historiska tidsserien i databasen), streckad linje visar senaste prognosen från senaste utfallsåret och framåt.'),
