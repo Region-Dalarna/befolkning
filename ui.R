@@ -52,23 +52,24 @@ shinyUI(
           }, true);
         });
 
-        // Skrollar till ett kort efter att en delad länk återställt ett urval
-        // (se Prognos-fliken) - väntar på att diagrammet i fråga hunnit rita
-        // om sig innan det skrollas dit, annars hinner inte sidans layout
-        // (korthöjder m.m.) sätta sig än. setTimeout är ett skyddsnät ifall
-        // outputet redan hann rendera innan meddelandet kom fram.
+        // Hoppar till ett kort efter att en delad länk återställt ett urval
+        // (se Prognos-fliken). Kortet ligger i en flik som precis bytts till
+        // via updateTabsetPanel och är dold (display: none) tills Bootstrap
+        // hunnit visa den - väntar därför (via requestAnimationFrame) tills
+        // elementet faktiskt syns innan hoppet görs, istället för att gissa
+        // en fast fördröjning.
         Shiny.addCustomMessageHandler('rd_scrolla_till', function(payload) {
-          var gjort = false;
-          function skrolla() {
-            if (gjort) return;
-            gjort = true;
+          var forsok = 0;
+          function hoppa() {
             var el = document.getElementById(payload.kort_id);
-            if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+            if (el && el.offsetParent !== null) {
+              el.scrollIntoView();
+              return;
+            }
+            forsok++;
+            if (forsok < 120) requestAnimationFrame(hoppa);   // max ett par sekunder
           }
-          $(document).one('shiny:value', function(e) {
-            if (e.target.id === payload.output_id) skrolla();
-          });
-          setTimeout(skrolla, 1500);
+          requestAnimationFrame(hoppa);
         });
       "))
     ),

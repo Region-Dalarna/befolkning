@@ -1138,8 +1138,7 @@ shinyServer(function(input, output, session) {
     } else if (!is.null(lank$aldersgrupp) && lank$aldersgrupp %in% names(prognos_aldersgrupper)) {
       updateSelectInput(session, 'prognos_aldersgrupp', selected = lank$aldersgrupp)
     }
-    session$sendCustomMessage('rd_scrolla_till',
-                              list(kort_id = 'prognos_senaste_card', output_id = 'fig_prognos_senaste'))
+    session$sendCustomMessage('rd_scrolla_till', list(kort_id = 'prognos_senaste_card'))
   }
 
   observe({
