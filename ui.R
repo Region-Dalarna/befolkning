@@ -301,7 +301,10 @@ shinyUI(
                                          min = 0, max = prognos_alder_max,
                                          value = c(0, prognos_alder_max),
                                          step = 1, sep = '', width = '420px'))),
-                       girafeOutput('fig_prognos_senaste', height = '420px'))
+                       girafeOutput('fig_prognos_senaste', height = '420px'),
+                       div(style = 'margin-top: 10px;',
+                           downloadButton('prognos_senaste_download', 'Ladda ner diagrammets data (Excel)',
+                                          class = 'rd-btn rd-btn--ghost')))
           ),
 
           # ================= Flik 9: Prognos vs. utfall =================

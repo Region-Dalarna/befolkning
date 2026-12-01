@@ -1131,11 +1131,14 @@ shinyServer(function(input, output, session) {
       summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
   }
 
-  output$fig_prognos_senaste <- renderGirafe({
+  # Grunddata bakom "fig_prognos_senaste": utfall + senaste prognosen för
+  # valt region/åldersspann/kön, en rad per år x typ ("Utfall"/"Prognos
+  # <år>"). Delas mellan diagrammet och nedladdningsknappen så de aldrig kan
+  # gå isär.
+  prognos_senaste_grunddata <- reactive({
     utfall <- prognos_data_alder(totfolkmangd)
     validate(need(nrow(utfall) > 0, 'Ingen data för valt urval.'))
     ar_sista <- max(utfall$ar)
-    bas_varde <- utfall$varde[utfall$ar == ar_sista]
 
     senaste_prognosar <- max(prognosar_val)
     prog <- prognos_utfall %>%
@@ -1148,6 +1151,20 @@ shinyServer(function(input, output, session) {
       summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
     validate(need(nrow(prog) > 0,
                   paste0('Ingen prognosdata (prognosår ', senaste_prognosar, ') för valt urval.')))
+
+    bind_rows(
+      utfall %>% mutate(typ = 'Utfall'),
+      prog   %>% mutate(typ = paste('Prognos', senaste_prognosar))
+    )
+  })
+
+  output$fig_prognos_senaste <- renderGirafe({
+    grund <- prognos_senaste_grunddata()
+    utfall <- grund %>% filter(typ == 'Utfall')
+    prog   <- grund %>% filter(typ != 'Utfall')
+    senaste_prognosar <- max(prognosar_val)
+    ar_sista  <- max(utfall$ar)
+    bas_varde <- utfall$varde[utfall$ar == ar_sista]
 
     # "Procent" visar förändring i procent sedan senaste utfallsåret (0 % =
     # ar_sista) istället för folkmängd i antal.
@@ -1190,6 +1207,29 @@ shinyServer(function(input, output, session) {
 
     skapa_girafe(p, hojd = 4.6)
   })
+
+  # Nedladdning av exakt den data som ligger bakom diagrammet ovan. Alltid i
+  # antal (Folkmängd), oavsett om diagrammet just då visar "Procent" - det är
+  # bara en visningstransform av samma grunddata.
+  output$prognos_senaste_download <- downloadHandler(
+    filename = function() {
+      paste0('befolkningsprognos_', sanera_filnamn(regionnamn()), '_', Sys.Date(), '.xlsx')
+    },
+    content = function(file) {
+      df <- prognos_senaste_grunddata() %>%
+        transmute(
+          regionkod   = input$region,
+          region      = regionnamn(),
+          ar,
+          typ,
+          aldersgrupp = prognos_alder_etikett(),
+          kon         = input$kon,
+          Folkmängd   = varde
+        ) %>%
+        arrange(typ, ar)
+      write_xlsx(df, path = file)
+    }
+  )
 
   # ==== Nedladdning av dataset (sidopanelen) =================================
 
