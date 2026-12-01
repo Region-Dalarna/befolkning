@@ -1258,7 +1258,8 @@ shinyServer(function(input, output, session) {
   # bara en visningstransform av samma grunddata.
   output$prognos_senaste_download <- downloadHandler(
     filename = function() {
-      paste0('befolkningsprognos_', sanera_filnamn(regionnamn()), '_', Sys.Date(), '.xlsx')
+      paste0('befolkningsprognos_', sanera_filnamn(prognos_alder_etikett()), '_',
+             sanera_filnamn(regionnamn()), '_', Sys.Date(), '.xlsx')
     },
     content = function(file) {
       df <- prognos_senaste_grunddata() %>%
