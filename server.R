@@ -1262,17 +1262,23 @@ shinyServer(function(input, output, session) {
              sanera_filnamn(regionnamn()), '_', Sys.Date(), '.xlsx')
     },
     content = function(file) {
+      # "Totalt" är etiketten på radioknappen i sidopanelen, men i en
+      # fristående exportfil är "Båda könen" tydligare utan den kontexten.
+      kon_text <- c('Totalt' = 'Båda könen', 'Kvinnor' = 'Kvinnor', 'Män' = 'Män')[[input$kon]]
+
       df <- prognos_senaste_grunddata() %>%
         transmute(
           regionkod   = input$region,
           region      = regionnamn(),
           ar,
-          typ,
+          # Utfall före Prognos det år de möts, i stället för alfabetisk ordning.
+          typ         = factor(typ, levels = c('Utfall', setdiff(unique(typ), 'Utfall'))),
           aldersgrupp = prognos_alder_etikett(),
-          kon         = input$kon,
+          kon         = kon_text,
           Folkmängd   = varde
         ) %>%
-        arrange(typ, ar)
+        arrange(ar, typ) %>%
+        mutate(typ = as.character(typ))
       write_xlsx(df, path = file)
     }
   )
