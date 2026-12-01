@@ -1114,6 +1114,51 @@ shinyServer(function(input, output, session) {
     }
   })
 
+  # ---- Länkbar vy: adressfältet speglar urvalet på Prognos-fliken ----------
+  # Samma mönster som i t.ex. appen "shb": frågesträngen hålls synkad med
+  # aktuellt urval (region, kön, mått, åldersgrupp) så länken går att kopiera
+  # och dela. Öppnas länken igen läses samma parametrar tillbaka vid start.
+  lank <- isolate(parseQueryString(session$clientData$url_search))
+  if (identical(lank$flik, 'Prognos')) {
+    updateTabsetPanel(session, 'flikar', selected = 'Prognos')
+    if (!is.null(lank$region) && lank$region %in% regionval) {
+      updateSelectizeInput(session, 'region', selected = lank$region)
+    }
+    if (!is.null(lank$kon) && lank$kon %in% c('Totalt', 'Kvinnor', 'Män')) {
+      updateRadioButtons(session, 'kon', selected = lank$kon)
+    }
+    if (!is.null(lank$matt) && lank$matt %in% c('Antal', 'Procent')) {
+      updateRadioButtons(session, 'prognos_senaste_matt', selected = lank$matt)
+    }
+    egen_alder <- suppressWarnings(as.integer(strsplit(if (!is.null(lank$egen_alder)) lank$egen_alder else '',
+                                                        '-', fixed = TRUE)[[1]]))
+    if (identical(lank$egen, '1') && length(egen_alder) == 2 && !anyNA(egen_alder)) {
+      updateCheckboxInput(session, 'prognos_egen_aktiv', value = TRUE)
+      updateSliderInput(session, 'prognos_egen_alder', value = egen_alder)
+    } else if (!is.null(lank$aldersgrupp) && lank$aldersgrupp %in% names(prognos_aldersgrupper)) {
+      updateSelectInput(session, 'prognos_aldersgrupp', selected = lank$aldersgrupp)
+    }
+  }
+
+  observe({
+    if (!identical(input$flikar, 'Prognos')) {
+      updateQueryString('?', mode = 'replace')
+      return()
+    }
+    fraga <- paste0(
+      '?flik=Prognos',
+      '&region=', URLencode(input$region, reserved = TRUE),
+      if (!identical(input$kon, 'Totalt')) paste0('&kon=', URLencode(input$kon, reserved = TRUE)),
+      if (!identical(input$prognos_senaste_matt, 'Antal')) paste0('&matt=', input$prognos_senaste_matt),
+      if (isTRUE(input$prognos_egen_aktiv) && !is.null(input$prognos_egen_alder)) {
+        paste0('&egen=1&egen_alder=', input$prognos_egen_alder[1], '-', input$prognos_egen_alder[2])
+      } else if (!identical(input$prognos_aldersgrupp, 'Alla åldrar')) {
+        paste0('&aldersgrupp=', URLencode(input$prognos_aldersgrupp, reserved = TRUE))
+      }
+    )
+    updateQueryString(fraga, mode = 'replace')
+  })
+
   output$rubrik_prognos_senaste <- renderText({
     paste0('Befolkningsutvecklingen enligt den senaste befolkningsprognosen - ', regionnamn(),
            ' (', prognos_alder_etikett(), ')')
