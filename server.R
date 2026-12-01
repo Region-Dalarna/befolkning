@@ -1273,19 +1273,28 @@ shinyServer(function(input, output, session) {
       kon_text <- c('Totalt' = 'Båda könen', 'Kvinnor' = 'Kvinnor', 'Män' = 'Män')[[input$kon]]
 
       df <- prognos_senaste_grunddata() %>%
-        transmute(
-          regionkod   = input$region,
-          region      = regionnamn(),
-          ar,
-          # Utfall före Prognos det år de möts, i stället för alfabetisk ordning.
-          typ         = factor(typ, levels = c('Utfall', setdiff(unique(typ), 'Utfall'))),
-          aldersgrupp = prognos_alder_etikett(),
-          kon         = kon_text,
-          Folkmängd   = varde
-        ) %>%
+        # Utfall före Prognos det år de möts, i stället för alfabetisk ordning.
+        mutate(typ = factor(typ, levels = c('Utfall', setdiff(unique(typ), 'Utfall')))) %>%
         arrange(ar, typ) %>%
-        mutate(typ = as.character(typ))
-      write_xlsx(df, path = file)
+        transmute(
+          Regionkod   = input$region,
+          Region      = regionnamn(),
+          År          = ar,
+          Typ         = as.character(typ),
+          Åldersgrupp = prognos_alder_etikett(),
+          Kön         = kon_text,
+          Folkmängd   = varde
+        )
+
+      # writexl saknar stöd för kolumnbredd - openxlsx används här istället
+      # (redan i bruk i t.ex. befolkningsprognos_skapa) för att få rubriker i
+      # fetstil och kolumner som är breda nog för både rubrik och värden.
+      wb <- openxlsx::createWorkbook()
+      openxlsx::addWorksheet(wb, 'Data')
+      openxlsx::writeData(wb, 'Data', df,
+                          headerStyle = openxlsx::createStyle(textDecoration = 'bold'))
+      openxlsx::setColWidths(wb, 'Data', cols = seq_len(ncol(df)), widths = 'auto')
+      openxlsx::saveWorkbook(wb, file, overwrite = TRUE)
     }
   )
 

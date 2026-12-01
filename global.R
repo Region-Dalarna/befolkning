@@ -14,6 +14,7 @@ library(ggplot2)
 library(sf)
 library(leaflet)
 library(writexl)   # för nedladdning av dataset som Excel-filer
+library(openxlsx)  # för nedladdningar som behöver kolumnbredd/rubrikformat (Prognos-fliken)
 library(rdshinyappar)
 library(DBI)          # Id() mm. - laddades tidigare av func_shinyappar.R
 library(RPostgres)
