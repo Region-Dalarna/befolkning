@@ -1138,7 +1138,12 @@ shinyServer(function(input, output, session) {
     } else if (!is.null(lank$aldersgrupp) && lank$aldersgrupp %in% names(prognos_aldersgrupper)) {
       updateSelectInput(session, 'prognos_aldersgrupp', selected = lank$aldersgrupp)
     }
-    session$sendCustomMessage('rd_scrolla_till', list(kort_id = 'prognos_senaste_card'))
+    # Skickas i en EGEN flush, efter att flikbytet ovan redan levererats till
+    # webbläsaren - annars kan de hamna i samma omgång och kortet vara dolt
+    # (display: none) när pollningen i rd_scrolla_till (ui.R) hinner börja.
+    session$onFlushed(function() {
+      session$sendCustomMessage('rd_scrolla_till', list(kort_id = 'prognos_senaste_card'))
+    }, once = TRUE)
   }
 
   observe({
