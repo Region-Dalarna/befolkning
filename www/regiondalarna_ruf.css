@@ -283,6 +283,7 @@ a:hover { color: var(--rd-primary-dark); text-decoration: underline; }
    Täcker både BS3 (.nav-tabs > li > a) och BS4+ (.nav-tabs .nav-link). */
 .nav-tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   border-bottom: 1px solid var(--rd-border);
   margin: 0;

@@ -1395,12 +1395,28 @@ shinyServer(function(input, output, session) {
       filter(ar == ar_vald) %>%
       transmute(manad_nr, faktiskt = varde - prog$bas)
 
-    tibble(manad_nr = 1:12) %>%
+    df <- tibble(manad_nr = 1:12) %>%
       left_join(faktiskt, by = 'manad_nr') %>%
       left_join(monster, by = 'manad_nr') %>%
       mutate(forvantat  = prog$forandring * andel_typisk,
              spann_lag   = prog$forandring * pmin(andel_lag, andel_hog),
              spann_hog   = prog$forandring * pmax(andel_lag, andel_hog))
+
+    # "Vid typisk fortsättning": en linje som fortsätter från utfallet
+    # hittills genom att skala HELA det typiska mönstret så att det träffar
+    # exakt vid senaste rapporterade månad, och sedan följa samma mönster
+    # resten av året - oberoende av prognosens nivå, bara det som redan hänt
+    # i år plus hur det historiskt sett ut. Kräver att den typiska andelen
+    # vid senaste månaden inte ligger för nära noll (annars blir skalningen
+    # instabil) - annars visas ingen sådan linje.
+    senaste <- df %>% filter(!is.na(faktiskt)) %>% slice_max(manad_nr, n = 1, with_ties = FALSE)
+    if (nrow(senaste) == 1 && !is.na(senaste$andel_typisk) && abs(senaste$andel_typisk) >= 0.05) {
+      skala <- senaste$faktiskt / senaste$andel_typisk
+      df <- df %>% mutate(nowcast = if_else(manad_nr >= senaste$manad_nr, skala * andel_typisk, NA_real_))
+    } else {
+      df <- df %>% mutate(nowcast = NA_real_)
+    }
+    df
   })
 
   # Senaste månaden i uppföljningsåret som faktiskt har rapporterats.
@@ -1420,6 +1436,7 @@ shinyServer(function(input, output, session) {
     validate(need(nrow(senaste) > 0, 'Ingen månadsdata för valt år/urval.'))
     prog <- manad_prognos_forandring()
     avvikelse <- senaste$faktiskt - senaste$forvantat
+    nowcast_helar <- manad_uppfoljning()$nowcast[12]
 
     kpi <- function(rubrik, varde, undertext = NULL, klass = NULL) {
       div(class = 'rd-kpi',
@@ -1428,7 +1445,7 @@ shinyServer(function(input, output, session) {
           if (!is.null(undertext)) div(class = paste('rd-kpi__delta', klass), undertext))
     }
 
-    div(class = 'rd-kpi-row',
+    div(class = 'rd-kpi-row rd-kpi-row--4',
         kpi(paste0('Folkmängd, ', manad_lang[senaste$manad_nr], ' ', input$manad_ar),
             fmt(prog$bas + senaste$faktiskt)),
         kpi('Förändring sedan årsskiftet', maska_tal(round(senaste$faktiskt), visa_plus = TRUE),
@@ -1436,7 +1453,10 @@ shinyServer(function(input, output, session) {
         kpi(paste0('Avvikelse mot förväntat (prognos ', prog$prognosar, ')'),
             maska_tal(round(avvikelse), visa_plus = TRUE),
             'faktiskt minus förväntat',
-            if (avvikelse >= 0) 'up' else 'down'))
+            if (avvikelse >= 0) 'up' else 'down'),
+        kpi('Bedömd förändring, helår',
+            if (is.na(nowcast_helar)) '–' else maska_tal(round(nowcast_helar), visa_plus = TRUE),
+            'vid typisk fortsättning resten av året'))
   })
 
   output$manad_varning <- renderUI({
@@ -1464,7 +1484,8 @@ shinyServer(function(input, output, session) {
     df <- manad_uppfoljning() %>%
       mutate(namn = manad_kort[manad_nr],
              tooltip_typ = paste0(namn, ': typiskt ', signerad_axel(round(forvantat))),
-             tooltip_fak = paste0(namn, ': faktiskt ', signerad_axel(round(faktiskt))))
+             tooltip_fak = paste0(namn, ': faktiskt ', signerad_axel(round(faktiskt))),
+             tooltip_now = paste0(namn, ': vid typisk fortsättning ', signerad_axel(round(nowcast))))
 
     p <- ggplot(df, aes(x = manad_nr)) +
       geom_hline(yintercept = 0, color = rd_farg[['gra']], linewidth = 0.4) +
@@ -1474,14 +1495,24 @@ shinyServer(function(input, output, session) {
       geom_point_interactive(
         aes(y = forvantat, color = 'Typiskt mönster', tooltip = tooltip_typ,
             data_id = paste('typiskt', manad_nr)), size = 1.4) +
+      (if (any(!is.na(df$nowcast)))
+        list(
+          geom_line(data = filter(df, !is.na(nowcast)),
+                    aes(y = nowcast, color = 'Vid typisk fortsättning', group = 1),
+                    linetype = '13', linewidth = 1),
+          geom_point_interactive(
+            data = filter(df, !is.na(nowcast)),
+            aes(y = nowcast, color = 'Vid typisk fortsättning', tooltip = tooltip_now,
+                data_id = paste('nowcast', manad_nr)), size = 1.4))) +
       geom_line(data = filter(df, !is.na(faktiskt)),
                 aes(y = faktiskt, color = 'Faktiskt utfall', group = 1), linewidth = 1.2) +
       geom_point_interactive(
         data = filter(df, !is.na(faktiskt)),
         aes(y = faktiskt, color = 'Faktiskt utfall', tooltip = tooltip_fak,
             data_id = paste('faktiskt', manad_nr)), size = 1.6) +
-      scale_color_manual(values = setNames(unname(rd_farg[c('primary', 'gra_mork')]),
-                                           c('Faktiskt utfall', 'Typiskt mönster'))) +
+      scale_color_manual(values = setNames(
+        unname(rd_farg[c('primary', 'gra_mork', 'primary_dark')]),
+        c('Faktiskt utfall', 'Typiskt mönster', 'Vid typisk fortsättning'))) +
       scale_x_continuous(breaks = 1:12, labels = manad_kort) +
       scale_y_continuous(labels = signerad_axel) +
       labs(x = NULL, y = 'Förändring sedan årsskiftet', caption = kalla_bada) +
