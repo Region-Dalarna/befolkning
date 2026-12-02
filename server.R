@@ -1448,14 +1448,14 @@ shinyServer(function(input, output, session) {
     div(class = 'rd-kpi-row rd-kpi-row--4',
         kpi(paste0('Folkmängd, ', manad_lang[senaste$manad_nr], ' ', input$manad_ar),
             fmt(prog$bas + senaste$faktiskt)),
-        kpi('Förändring sedan årsskiftet', maska_tal(round(senaste$faktiskt), visa_plus = TRUE),
-            paste0('typiskt: ', maska_tal(round(senaste$forvantat), visa_plus = TRUE))),
+        kpi('Förändring sedan årsskiftet', signerad_axel(round(senaste$faktiskt)),
+            paste0('typiskt: ', signerad_axel(round(senaste$forvantat)))),
         kpi(paste0('Avvikelse mot förväntat (prognos ', prog$prognosar, ')'),
-            maska_tal(round(avvikelse), visa_plus = TRUE),
+            signerad_axel(round(avvikelse)),
             'faktiskt minus förväntat',
             if (avvikelse >= 0) 'up' else 'down'),
         kpi('Bedömd förändring, helår',
-            if (is.na(nowcast_helar)) '–' else maska_tal(round(nowcast_helar), visa_plus = TRUE),
+            if (is.na(nowcast_helar)) '–' else signerad_axel(round(nowcast_helar)),
             'vid typisk fortsättning resten av året'))
   })
 
@@ -1525,11 +1525,10 @@ shinyServer(function(input, output, session) {
     df <- manad_uppfoljning() %>%
       transmute(
         'Månad'               = manad_lang[manad_nr],
-        'Faktisk förändring'  = ifelse(is.na(faktiskt), '–',
-                                       maska_tal(round(faktiskt), visa_plus = TRUE)),
-        'Typisk förändring'   = maska_tal(round(forvantat), visa_plus = TRUE),
+        'Faktisk förändring'  = ifelse(is.na(faktiskt), '–', signerad_axel(round(faktiskt))),
+        'Typisk förändring'   = signerad_axel(round(forvantat)),
         'Avvikelse'           = ifelse(is.na(faktiskt), '–',
-                                       maska_tal(round(faktiskt - forvantat), visa_plus = TRUE))
+                                       signerad_axel(round(faktiskt - forvantat)))
       )
     datatable(df, rownames = FALSE, options = list(dom = 't', ordering = FALSE, paging = FALSE))
   })
@@ -1575,10 +1574,10 @@ shinyServer(function(input, output, session) {
     tabell <- df %>%
       transmute(
         'Komponent'          = namn,
-        'Faktiskt'           = maska_tal(round(faktiskt), visa_plus = TRUE),
+        'Faktiskt'           = signerad_axel(round(faktiskt)),
         !!paste0('Typiskt (median ', manad_historik_ar, ' år)') :=
-          maska_tal(round(typiskt), visa_plus = TRUE),
-        'Avvikelse'          = maska_tal(round(avvikelse), visa_plus = TRUE)
+          signerad_axel(round(typiskt)),
+        'Avvikelse'          = signerad_axel(round(avvikelse))
       )
     datatable(tabell, rownames = FALSE, options = list(dom = 't', ordering = FALSE, paging = FALSE))
   })
