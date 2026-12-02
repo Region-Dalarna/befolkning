@@ -327,6 +327,35 @@ shinyUI(
                                           class = 'rd-btn rd-btn--ghost')))
           ),
 
+          # ================= Flik: Månadsuppföljning =================
+          tabPanel('Månadsuppföljning',
+                   div(class = 'rd-card',
+                       h2(textOutput('rubrik_manad', inline = TRUE)),
+                       p(class = 'rd-subtitle',
+                         'Ackumulerad förändring av folkmängden sedan årsskiftet, jämfört med vad som är ',
+                         'förväntat enligt senaste prognosen och det typiska säsongsmönstret (median av de ',
+                         'senaste årens motsvarande period). Heldragen linje visar faktiskt utfall och slutar ',
+                         'vid senaste rapporterade månad - streckad linje och skuggat fält visar det typiska ',
+                         'mönstret och dess historiska spridning för hela året, oavsett hur få månader som ',
+                         'rapporterats än.'),
+                       div(class = 'rd-controls',
+                           selectInput('manad_ar', 'Uppföljningsår',
+                                       choices = manad_ar_val, selected = max(manad_ar_val), width = '140px'),
+                           selectInput('manad_aldersgrupp', 'Åldersgrupp',
+                                       choices = names(prognos_aldersgrupper),
+                                       selected = 'Alla åldrar', width = '200px')),
+                       uiOutput('manad_kpi'),
+                       girafeOutput('fig_manad', height = '420px'),
+                       uiOutput('manad_varning'),
+                       div(style = 'margin-top: 14px;', DTOutput('tabell_manad'))),
+                   div(class = 'rd-card',
+                       h2(textOutput('rubrik_manad_komponenter', inline = TRUE)),
+                       p(class = 'rd-subtitle',
+                         'Vilken del av förändringen - födda, döda eller flyttningar - som avviker från vad ',
+                         'som är typiskt för samma kalendermånad historiskt.'),
+                       DTOutput('tabell_manad_komponenter'))
+          ),
+
           # ================= Flik 9: Prognos vs. utfall =================
           tabPanel('Prognos vs. utfall',
                    div(class = 'rd-card',

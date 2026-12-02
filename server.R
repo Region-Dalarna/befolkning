@@ -1298,6 +1298,260 @@ shinyServer(function(input, output, session) {
     }
   )
 
+  # ==== Flik: Månadsuppföljning ===============================================
+  # Metod: för varje tidigare komplett år räknas hur stor ANDEL av helårets
+  # förändring som skett t.o.m. varje månad (ackumulerat sedan föregående
+  # årsskifte, delat på hela årets förändring). Medianen av dessa andelar
+  # (de senaste `manad_historik_ar` åren) är "det typiska mönstret". Det
+  # mönstret multipliceras sedan med UPPFÖLJNINGSÅRETS prognostiserade
+  # helårsförändring för att få en förväntad bana månad för månad - som då
+  # täcker alla 12 månader oavsett hur få av dem som faktiskt rapporterats än.
+
+  signerad_axel <- function(x) paste0(ifelse(x < 0, '−', ifelse(x > 0, '+', '')), fmt(abs(x)))
+
+  # Folkmängd per år x månad för valt region/kön/åldersgrupp.
+  manad_grunddata <- reactive({
+    totfolkmangd_manad %>%
+      filter(regionkod == input$region, aldersgrupp == input$manad_aldersgrupp) %>%
+      filtrera_kon(input$kon) %>%
+      group_by(ar, manad_nr) %>%
+      summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
+  })
+
+  # Decembervärdet ett givet år - basen förändringen under NÄSTA år räknas
+  # ifrån. NA om året saknas i underlaget.
+  manad_bas <- function(grund, ar_vald) {
+    varde <- grund$varde[grund$ar == ar_vald & grund$manad_nr == 12]
+    if (length(varde) != 1) NA_real_ else varde
+  }
+
+  # Det typiska säsongsmönstret (andel av helårsförändringen, median + 25/75-
+  # percentil) baserat på de senaste `manad_historik_ar` kompletta åren FÖRE
+  # det valda uppföljningsåret.
+  manad_typiskt_monster <- reactive({
+    grund <- manad_grunddata()
+    ar_vald <- as.integer(input$manad_ar)
+    hist_ar <- (ar_vald - manad_historik_ar):(ar_vald - 1)
+    hist_ar <- hist_ar[hist_ar %in% grund$ar & (hist_ar - 1) %in% grund$ar]
+    validate(need(length(hist_ar) > 0,
+                  'För få tidigare år med data för att räkna fram ett typiskt mönster.'))
+
+    andelar <- purrr::map_dfr(hist_ar, function(y) {
+      bas_y <- manad_bas(grund, y - 1)
+      helar <- manad_bas(grund, y) - bas_y
+      if (is.na(bas_y) || is.na(helar) || helar == 0) return(tibble())
+      grund %>%
+        filter(ar == y) %>%
+        transmute(manad_nr, andel = (varde - bas_y) / helar)
+    })
+    validate(need(nrow(andelar) > 0,
+                  'Kan inte räkna fram ett typiskt mönster (ingen förändring något av de senaste åren).'))
+
+    andelar %>%
+      group_by(manad_nr) %>%
+      summarise(andel_typisk = median(andel, na.rm = TRUE),
+                andel_lag    = quantile(andel, 0.25, na.rm = TRUE, names = FALSE),
+                andel_hog    = quantile(andel, 0.75, na.rm = TRUE, names = FALSE),
+                .groups = 'drop') %>%
+      tidyr::complete(manad_nr = 1:12)
+  })
+
+  # Prognostiserad helårsförändring för uppföljningsåret (senaste prognosen),
+  # räknat från decemberutfallet föregående år - samma åldersspann/kön-logik
+  # som Prognos-fliken, men här mot totfolkmangd_manad:s egen bas.
+  manad_prognos_forandring <- reactive({
+    grund <- manad_grunddata()
+    ar_vald <- as.integer(input$manad_ar)
+    bas <- manad_bas(grund, ar_vald - 1)
+    validate(need(!is.na(bas),
+                  paste0('Saknar decemberutfall för ', ar_vald - 1, ' - kan inte räkna fram en bas.')))
+
+    span <- prognos_aldersgrupper[[input$manad_aldersgrupp]]
+    senaste_prognosar <- max(prognosar_val)
+    prog <- prognos_utfall %>%
+      filter(regionkod == input$region, prognos_ar == senaste_prognosar, ar == ar_vald,
+             !ar_totalrad(alder)) %>%
+      mutate(alder_num = parse_alder(alder)) %>%
+      filter(alder_num >= span[1], alder_num <= span[2]) %>%
+      filtrera_kon(input$kon) %>%
+      summarise(varde = sum(varde, na.rm = TRUE)) %>%
+      pull(varde)
+    validate(need(length(prog) > 0 && !is.na(prog),
+                  paste0('Ingen prognosdata (prognosår ', senaste_prognosar, ') för valt urval.')))
+
+    list(bas = bas, forandring = prog - bas, prognosar = senaste_prognosar)
+  })
+
+  # En rad per månad (1-12): faktisk förändring sedan årsskiftet (NA för
+  # månader som inte rapporterats än), förväntad förändring enligt prognosens
+  # säsongsmönster, och det historiska spannet runt den förväntade.
+  manad_uppfoljning <- reactive({
+    grund <- manad_grunddata()
+    ar_vald <- as.integer(input$manad_ar)
+    monster <- manad_typiskt_monster()
+    prog <- manad_prognos_forandring()
+
+    faktiskt <- grund %>%
+      filter(ar == ar_vald) %>%
+      transmute(manad_nr, faktiskt = varde - prog$bas)
+
+    tibble(manad_nr = 1:12) %>%
+      left_join(faktiskt, by = 'manad_nr') %>%
+      left_join(monster, by = 'manad_nr') %>%
+      mutate(forvantat  = prog$forandring * andel_typisk,
+             spann_lag   = prog$forandring * pmin(andel_lag, andel_hog),
+             spann_hog   = prog$forandring * pmax(andel_lag, andel_hog))
+  })
+
+  # Senaste månaden i uppföljningsåret som faktiskt har rapporterats.
+  manad_senaste_rapporterad <- reactive({
+    manad_uppfoljning() %>%
+      filter(!is.na(faktiskt)) %>%
+      slice_max(manad_nr, n = 1, with_ties = FALSE)
+  })
+
+  output$rubrik_manad <- renderText({
+    paste0('Månadsuppföljning ', input$manad_ar, ' - ', regionnamn(),
+           ' (', input$manad_aldersgrupp, ')')
+  })
+
+  output$manad_kpi <- renderUI({
+    senaste <- manad_senaste_rapporterad()
+    validate(need(nrow(senaste) > 0, 'Ingen månadsdata för valt år/urval.'))
+    prog <- manad_prognos_forandring()
+    avvikelse <- senaste$faktiskt - senaste$forvantat
+
+    kpi <- function(rubrik, varde, undertext = NULL, klass = NULL) {
+      div(class = 'rd-kpi',
+          div(class = 'rd-kpi__label', rubrik),
+          div(class = 'rd-kpi__value', varde),
+          if (!is.null(undertext)) div(class = paste('rd-kpi__delta', klass), undertext))
+    }
+
+    div(class = 'rd-kpi-row',
+        kpi(paste0('Folkmängd, ', manad_lang[senaste$manad_nr], ' ', input$manad_ar),
+            fmt(prog$bas + senaste$faktiskt)),
+        kpi('Förändring sedan årsskiftet', maska_tal(round(senaste$faktiskt), visa_plus = TRUE),
+            paste0('typiskt: ', maska_tal(round(senaste$forvantat), visa_plus = TRUE))),
+        kpi(paste0('Avvikelse mot förväntat (prognos ', prog$prognosar, ')'),
+            maska_tal(round(avvikelse), visa_plus = TRUE),
+            'faktiskt minus förväntat',
+            if (avvikelse >= 0) 'up' else 'down'))
+  })
+
+  output$manad_varning <- renderUI({
+    senaste <- manad_senaste_rapporterad()
+    if (nrow(senaste) == 0) return(NULL)
+    prog <- manad_prognos_forandring()
+
+    ar_global    <- max(totfolkmangd_manad$ar)
+    manad_global <- max(totfolkmangd_manad$manad_nr[totfolkmangd_manad$ar == ar_global])
+    manader_sedan_senaste <- (ar_global - as.integer(input$manad_ar)) * 12 +
+      (manad_global - senaste$manad_nr)
+
+    meddelanden <- c(
+      if (manader_sedan_senaste <= 1)
+        'Den senaste månaden kan justeras när mer data kommit in (SCB:s preliminära statistik).',
+      if (prog$bas < 3000)
+        paste0('Litet invånarantal - enskilda månader kan variera mycket, tolka det ',
+               'typiska mönstret med försiktighet.')
+    )
+    if (length(meddelanden) == 0) return(NULL)
+    div(class = 'rd-info', HTML(paste0('<strong>Obs!</strong> ', paste(meddelanden, collapse = ' '))))
+  })
+
+  output$fig_manad <- renderGirafe({
+    df <- manad_uppfoljning() %>%
+      mutate(namn = manad_kort[manad_nr],
+             tooltip_typ = paste0(namn, ': typiskt ', signerad_axel(round(forvantat))),
+             tooltip_fak = paste0(namn, ': faktiskt ', signerad_axel(round(faktiskt))))
+
+    p <- ggplot(df, aes(x = manad_nr)) +
+      geom_hline(yintercept = 0, color = rd_farg[['gra']], linewidth = 0.4) +
+      geom_ribbon(aes(ymin = spann_lag, ymax = spann_hog), fill = rd_farg[['bla_ljus']], alpha = 0.35) +
+      geom_line(aes(y = forvantat, color = 'Typiskt mönster', group = 1),
+                linetype = '42', linewidth = 1) +
+      geom_point_interactive(
+        aes(y = forvantat, color = 'Typiskt mönster', tooltip = tooltip_typ,
+            data_id = paste('typiskt', manad_nr)), size = 1.4) +
+      geom_line(data = filter(df, !is.na(faktiskt)),
+                aes(y = faktiskt, color = 'Faktiskt utfall', group = 1), linewidth = 1.2) +
+      geom_point_interactive(
+        data = filter(df, !is.na(faktiskt)),
+        aes(y = faktiskt, color = 'Faktiskt utfall', tooltip = tooltip_fak,
+            data_id = paste('faktiskt', manad_nr)), size = 1.6) +
+      scale_color_manual(values = setNames(unname(rd_farg[c('primary', 'gra_mork')]),
+                                           c('Faktiskt utfall', 'Typiskt mönster'))) +
+      scale_x_continuous(breaks = 1:12, labels = manad_kort) +
+      scale_y_continuous(labels = signerad_axel) +
+      labs(x = NULL, y = 'Förändring sedan årsskiftet', caption = kalla_bada) +
+      theme_rd()
+
+    skapa_girafe(p, hojd = 4.6)
+  })
+
+  output$tabell_manad <- renderDT({
+    df <- manad_uppfoljning() %>%
+      transmute(
+        'Månad'               = manad_lang[manad_nr],
+        'Faktisk förändring'  = ifelse(is.na(faktiskt), '–',
+                                       maska_tal(round(faktiskt), visa_plus = TRUE)),
+        'Typisk förändring'   = maska_tal(round(forvantat), visa_plus = TRUE),
+        'Avvikelse'           = ifelse(is.na(faktiskt), '–',
+                                       maska_tal(round(faktiskt - forvantat), visa_plus = TRUE))
+      )
+    datatable(df, rownames = FALSE, options = list(dom = 't', ordering = FALSE, paging = FALSE))
+  })
+
+  # Komponenterna bakom förändringen (födda, döda, flyttningar) för den
+  # absolut senaste rapporterade månaden, jämfört med vad som är typiskt för
+  # SAMMA kalendermånad historiskt (median över manad_historik_ar år).
+  manad_komponenter <- reactive({
+    grund <- befolkningsforandringar_manad %>%
+      filter(regionkod == input$region, forandring %in% manad_komponent_val) %>%
+      filtrera_kon(input$kon) %>%
+      group_by(forandring, ar, manad_nr) %>%
+      summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
+    validate(need(nrow(grund) > 0, 'Ingen data för valt urval.'))
+
+    ar_sen    <- max(grund$ar)
+    manad_sen <- max(grund$manad_nr[grund$ar == ar_sen])
+
+    faktiskt <- grund %>%
+      filter(ar == ar_sen, manad_nr == manad_sen) %>%
+      select(forandring, faktiskt = varde)
+
+    hist_ar <- (ar_sen - manad_historik_ar):(ar_sen - 1)
+    typiskt <- grund %>%
+      filter(ar %in% hist_ar, manad_nr == manad_sen) %>%
+      group_by(forandring) %>%
+      summarise(typiskt = median(varde, na.rm = TRUE), .groups = 'drop')
+
+    tibble(forandring = manad_komponent_val, namn = names(manad_komponent_val)) %>%
+      left_join(faktiskt, by = 'forandring') %>%
+      left_join(typiskt, by = 'forandring') %>%
+      mutate(avvikelse = faktiskt - typiskt, manad_sen = manad_sen, ar_sen = ar_sen)
+  })
+
+  output$rubrik_manad_komponenter <- renderText({
+    df <- manad_komponenter()
+    paste0('Förändringens komponenter - ', manad_lang[unique(df$manad_sen)], ' ',
+           unique(df$ar_sen), ', ', regionnamn())
+  })
+
+  output$tabell_manad_komponenter <- renderDT({
+    df <- manad_komponenter()
+    tabell <- df %>%
+      transmute(
+        'Komponent'          = namn,
+        'Faktiskt'           = maska_tal(round(faktiskt), visa_plus = TRUE),
+        !!paste0('Typiskt (median ', manad_historik_ar, ' år)') :=
+          maska_tal(round(typiskt), visa_plus = TRUE),
+        'Avvikelse'          = maska_tal(round(avvikelse), visa_plus = TRUE)
+      )
+    datatable(tabell, rownames = FALSE, options = list(dom = 't', ordering = FALSE, paging = FALSE))
+  })
+
   # ==== Nedladdning av dataset (sidopanelen) =================================
 
   # "Alla dataset" i valet betyder att allt tas med, oavsett vad som i övrigt

@@ -89,6 +89,21 @@ bef_fodelseland <- hamta_scb("bef_fodelseland", kodkol = "region_kod") %>%
 flyttrelationer <- tbl(con, dbplyr::in_schema("mikro_db", "flyttrelationer")) %>%
   collect()
 
+# Månadsdata (för fliken "Månadsuppföljning") - redan aggregerad till
+# Prognos-flikens åldersgrupper vid inläsningen (se skriptet i oppna_data_db),
+# så ingen 1-årsklass-nivå finns här. "manad" kommer som "2025M09" från SCB.
+totfolkmangd_manad <- hamta_scb("totfolkmangd_manad", kodkol = "region_kod") %>%
+  rename(regionkod = region_kod, kon = `kön`, manad = `månad`,
+         tabellinnehall = `tabellinnehåll`, aldersgrupp = `åldersgrupp`, varde = value) %>%
+  mutate(ar = as.integer(str_sub(manad, 1, 4)),
+         manad_nr = as.integer(str_sub(manad, 6, 7)))
+
+befolkningsforandringar_manad <- hamta_scb("befolkningsforandringar_manad", kodkol = "region_kod") %>%
+  rename(regionkod = region_kod, kon = `kön`, manad = `månad`,
+         tabellinnehall = `tabellinnehåll`, forandring = `förändringar`, varde = value) %>%
+  mutate(ar = as.integer(str_sub(manad, 1, 4)),
+         manad_nr = as.integer(str_sub(manad, 6, 7)))
+
 DBI::dbDisconnect(con)
 
 # Prognostabellerna har svenska kolumnnamn - standardisera till samma som
@@ -325,6 +340,36 @@ prognos_ar_max_framat <- prognos_utfall %>%
   pmax(1) %>%
   min(30)
 
+# ==== 6d. Fliken Månadsuppföljning ===========================================
+# Uppföljningsår att välja bland - det första året i underlaget kan inte
+# följas upp (saknar föregående decembervärde att räkna förändring mot).
+manad_ar_val <- totfolkmangd_manad %>%
+  filter(ar > min(ar, na.rm = TRUE)) %>%
+  pull(ar) %>%
+  unique() %>%
+  sort(decreasing = TRUE)
+
+# Hur många tidigare, kompletta år det "typiska mönstret" ska räknas fram ur.
+manad_historik_ar <- 5
+
+# Svenska månadsnamn - undviker beroende av serverns locale-inställning.
+manad_kort <- c('jan', 'feb', 'mar', 'apr', 'maj', 'jun',
+                'jul', 'aug', 'sep', 'okt', 'nov', 'dec')
+manad_lang <- c('januari', 'februari', 'mars', 'april', 'maj', 'juni',
+                'juli', 'augusti', 'september', 'oktober', 'november', 'december')
+
+# Namngivna huvudkomponenter ur befolkningsforandringar_manad som visas i
+# komponenttabellen - valda bland tabellens ca 20 rader för att ge en
+# begriplig "vattenfalls"-uppställning (totalt, inte alla delsummor).
+manad_komponent_val <- c(
+  'Folkökning'                         = 'folkökning',
+  'Födda'                               = 'födda',
+  'Döda'                                = 'döda',
+  'Flyttningsöverskott, totalt'         = 'flyttningsöverskott totalt',
+  'Flyttningsöverskott, inrikes'        = 'flyttningsöverskott inrikes totalt',
+  'Invandringsöverskott'                = 'invandringsöverskott'
+)
+
 # ==== 6c. Ändringslogg (visas under fliken "Om") ==============================
 # Lägg nya poster överst (senaste datum först) - varje post är en lista med
 # datum och en vektor av korta punkter. Visas som en enkel logg i UI:t.
@@ -403,6 +448,8 @@ nedladdning_dataset <- list(
   'Befolkningsprognoser'               = prognos_utfall,
   'Flyttar per åldersgrupp'            = flyttar_aldersgrp,
   'Befolkning efter födelseland'       = bef_fodelseland,
+  'Folkmängd per månad'                = totfolkmangd_manad,
+  'Befolkningsförändringar per månad'  = befolkningsforandringar_manad,
   'Flyttrelationer mellan kommuner'    = flyttrelationer %>%
     mutate(antal = if_else(abs(antal) > 0 & abs(antal) < 3, NA_real_, antal))
 )
