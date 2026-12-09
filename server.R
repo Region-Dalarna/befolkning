@@ -1309,11 +1309,30 @@ shinyServer(function(input, output, session) {
 
   signerad_axel <- function(x) paste0(ifelse(x < 0, '−', ifelse(x > 0, '+', '')), fmt(abs(x)))
 
-  # Folkmängd per år x månad för valt region/kön/åldersgrupp.
+  # Folkmängd per år x månad för valt region/kön/åldersgrupp. Använder SCB:s
+  # egen färdiga totalrad för kön där den finns (TAB6471:s TotSa, fr.o.m.
+  # 2025M01 - se ETL-skriptet för totfolkmangd_manad) istället för att
+  # summera Män+Kvinnor själva, eftersom CKM-brus gör att de två inte alltid
+  # stämmer exakt överens. För äldre perioder saknar SCB en sådan totalrad,
+  # så där summeras Män+Kvinnor som tidigare (ingen CKM-brus i den perioden
+  # ändå, så ingen precisionsförlust).
   manad_grunddata <- reactive({
-    totfolkmangd_manad %>%
-      filter(regionkod == input$region, aldersgrupp == input$manad_aldersgrupp) %>%
-      filtrera_kon(input$kon) %>%
+    df <- totfolkmangd_manad %>%
+      filter(regionkod == input$region, aldersgrupp == input$manad_aldersgrupp)
+
+    if (input$kon != 'Totalt') {
+      return(df %>%
+               filtrera_kon(input$kon) %>%
+               group_by(ar, manad_nr) %>%
+               summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop'))
+    }
+
+    perioder_med_totalrad <- df %>% filter(ar_totalrad(kon)) %>% distinct(ar, manad_nr)
+
+    bind_rows(
+      df %>% filter(ar_totalrad(kon)),
+      df %>% filtrera_kon('Totalt') %>% anti_join(perioder_med_totalrad, by = c('ar', 'manad_nr'))
+    ) %>%
       group_by(ar, manad_nr) %>%
       summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
   })
@@ -1536,12 +1555,29 @@ shinyServer(function(input, output, session) {
   # Komponenterna bakom förändringen (födda, döda, flyttningar) för den
   # absolut senaste rapporterade månaden, jämfört med vad som är typiskt för
   # SAMMA kalendermånad historiskt (median över manad_historik_ar år).
+  # Precis som manad_grunddata: använd SCB:s egen färdiga totalrad för kön
+  # där den finns (fr.o.m. 2025M01 i båda vintage-tabellerna, se ETL-
+  # skriptet för befolkningsforandringar_manad) istället för att summera
+  # Män+Kvinnor själva. Fallback till summering för perioder utan totalrad
+  # (t.ex. innan ETL-skriptet körts om första gången).
   manad_komponenter <- reactive({
-    grund <- befolkningsforandringar_manad %>%
-      filter(regionkod == input$region, forandring %in% manad_komponent_val) %>%
-      filtrera_kon(input$kon) %>%
-      group_by(forandring, ar, manad_nr) %>%
-      summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
+    df <- befolkningsforandringar_manad %>%
+      filter(regionkod == input$region, forandring %in% manad_komponent_val)
+
+    grund <- if (input$kon != 'Totalt') {
+      df %>%
+        filtrera_kon(input$kon) %>%
+        group_by(forandring, ar, manad_nr) %>%
+        summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
+    } else {
+      perioder_med_totalrad <- df %>% filter(ar_totalrad(kon)) %>% distinct(ar, manad_nr)
+      bind_rows(
+        df %>% filter(ar_totalrad(kon)),
+        df %>% filtrera_kon('Totalt') %>% anti_join(perioder_med_totalrad, by = c('ar', 'manad_nr'))
+      ) %>%
+        group_by(forandring, ar, manad_nr) %>%
+        summarise(varde = sum(varde, na.rm = TRUE), .groups = 'drop')
+    }
     validate(need(nrow(grund) > 0, 'Ingen data för valt urval.'))
 
     ar_sen    <- max(grund$ar)
