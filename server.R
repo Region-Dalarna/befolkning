@@ -1353,7 +1353,7 @@ shinyServer(function(input, output, session) {
     hist_ar <- (ar_vald - manad_historik_ar):(ar_vald - 1)
     hist_ar <- hist_ar[hist_ar %in% grund$ar & (hist_ar - 1) %in% grund$ar]
     validate(need(length(hist_ar) > 0,
-                  'För få tidigare år med data för att räkna fram ett typiskt mönster.'))
+                  'För få tidigare år med data för att räkna fram ett historiskt mönster.'))
 
     andelar <- purrr::map_dfr(hist_ar, function(y) {
       bas_y <- manad_bas(grund, y - 1)
@@ -1364,7 +1364,7 @@ shinyServer(function(input, output, session) {
         transmute(manad_nr, andel = (varde - bas_y) / helar)
     })
     validate(need(nrow(andelar) > 0,
-                  'Kan inte räkna fram ett typiskt mönster (ingen förändring något av de senaste åren).'))
+                  'Kan inte räkna fram ett historiskt mönster (ingen förändring något av de senaste åren).'))
 
     andelar %>%
       group_by(manad_nr) %>%
@@ -1461,21 +1461,22 @@ shinyServer(function(input, output, session) {
       div(class = 'rd-kpi',
           div(class = 'rd-kpi__label', rubrik),
           div(class = 'rd-kpi__value', varde),
-          if (!is.null(undertext)) div(class = paste('rd-kpi__delta', klass), undertext))
+          lapply(undertext, function(rad) div(class = paste('rd-kpi__delta', klass), rad)))
     }
 
     div(class = 'rd-kpi-row rd-kpi-row--4',
         kpi(paste0('Folkmängd, ', manad_lang[senaste$manad_nr], ' ', input$manad_ar),
             fmt(prog$bas + senaste$faktiskt)),
         kpi('Förändring sedan årsskiftet', signerad_axel(round(senaste$faktiskt)),
-            paste0('typiskt: ', signerad_axel(round(senaste$forvantat)))),
-        kpi(paste0('Avvikelse mot förväntat (prognos ', prog$prognosar, ')'),
+            paste0('historiskt: ', signerad_axel(round(senaste$forvantat)))),
+        kpi(paste0('Avvikelse hittills i år (mot prognos ', prog$prognosar, ')'),
             signerad_axel(round(avvikelse)),
             'faktiskt minus förväntat',
             if (avvikelse >= 0) 'up' else 'down'),
         kpi('Bedömd förändring, helår',
             if (is.na(nowcast_helar)) '–' else signerad_axel(round(nowcast_helar)),
-            'vid typisk fortsättning resten av året'))
+            c('vid historisk fortsättning resten av året',
+              paste0('prognos ', prog$prognosar, ': ', signerad_axel(round(prog$forandring))))))
   })
 
   output$manad_varning <- renderUI({
@@ -1493,35 +1494,38 @@ shinyServer(function(input, output, session) {
         'Den senaste månaden kan justeras när mer data kommit in (SCB:s preliminära statistik).',
       if (prog$bas < 3000)
         paste0('Litet invånarantal - enskilda månader kan variera mycket, tolka det ',
-               'typiska mönstret med försiktighet.')
+               'historiska mönstret med försiktighet.')
     )
     if (length(meddelanden) == 0) return(NULL)
     div(class = 'rd-info', HTML(paste0('<strong>Obs!</strong> ', paste(meddelanden, collapse = ' '))))
   })
 
   output$fig_manad <- renderGirafe({
+    prog <- manad_prognos_forandring()
     df <- manad_uppfoljning() %>%
       mutate(namn = manad_kort[manad_nr],
-             tooltip_typ = paste0(namn, ': typiskt ', signerad_axel(round(forvantat))),
+             tooltip_typ = paste0(namn, ': historiskt ', signerad_axel(round(forvantat))),
              tooltip_fak = paste0(namn, ': faktiskt ', signerad_axel(round(faktiskt))),
-             tooltip_now = paste0(namn, ': vid typisk fortsättning ', signerad_axel(round(nowcast))))
+             tooltip_now = paste0(namn, ': vid historisk fortsättning ', signerad_axel(round(nowcast))))
 
     p <- ggplot(df, aes(x = manad_nr)) +
       geom_hline(yintercept = 0, color = rd_farg[['gra']], linewidth = 0.4) +
+      geom_hline(aes(yintercept = prog$forandring, color = 'Prognos, helår'),
+                 linetype = 'dotted', linewidth = 0.7) +
       geom_ribbon(aes(ymin = spann_lag, ymax = spann_hog), fill = rd_farg[['bla_ljus']], alpha = 0.35) +
-      geom_line(aes(y = forvantat, color = 'Typiskt mönster', group = 1),
+      geom_line(aes(y = forvantat, color = 'Historiskt mönster', group = 1),
                 linetype = '42', linewidth = 1) +
       geom_point_interactive(
-        aes(y = forvantat, color = 'Typiskt mönster', tooltip = tooltip_typ,
+        aes(y = forvantat, color = 'Historiskt mönster', tooltip = tooltip_typ,
             data_id = paste('typiskt', manad_nr)), size = 1.4) +
       (if (any(!is.na(df$nowcast)))
         list(
           geom_line(data = filter(df, !is.na(nowcast)),
-                    aes(y = nowcast, color = 'Vid typisk fortsättning', group = 1),
+                    aes(y = nowcast, color = 'Vid historisk fortsättning', group = 1),
                     linetype = '13', linewidth = 1),
           geom_point_interactive(
             data = filter(df, !is.na(nowcast)),
-            aes(y = nowcast, color = 'Vid typisk fortsättning', tooltip = tooltip_now,
+            aes(y = nowcast, color = 'Vid historisk fortsättning', tooltip = tooltip_now,
                 data_id = paste('nowcast', manad_nr)), size = 1.4))) +
       geom_line(data = filter(df, !is.na(faktiskt)),
                 aes(y = faktiskt, color = 'Faktiskt utfall', group = 1), linewidth = 1.2) +
@@ -1529,9 +1533,12 @@ shinyServer(function(input, output, session) {
         data = filter(df, !is.na(faktiskt)),
         aes(y = faktiskt, color = 'Faktiskt utfall', tooltip = tooltip_fak,
             data_id = paste('faktiskt', manad_nr)), size = 1.6) +
-      scale_color_manual(values = setNames(
-        unname(rd_farg[c('primary', 'gra_mork', 'primary_dark')]),
-        c('Faktiskt utfall', 'Typiskt mönster', 'Vid typisk fortsättning'))) +
+      scale_color_manual(breaks = c('Faktiskt utfall', 'Historiskt mönster',
+                                     'Vid historisk fortsättning', 'Prognos, helår'),
+                          values = setNames(
+                            unname(rd_farg[c('primary', 'gra_mork', 'primary_dark', 'gra')]),
+                            c('Faktiskt utfall', 'Historiskt mönster',
+                              'Vid historisk fortsättning', 'Prognos, helår'))) +
       scale_x_continuous(breaks = 1:12, labels = manad_kort) +
       scale_y_continuous(labels = signerad_axel) +
       labs(x = NULL, y = 'Förändring sedan årsskiftet', caption = kalla_bada) +
@@ -1545,7 +1552,7 @@ shinyServer(function(input, output, session) {
       transmute(
         'Månad'               = manad_lang[manad_nr],
         'Faktisk förändring'  = ifelse(is.na(faktiskt), '–', signerad_axel(round(faktiskt))),
-        'Typisk förändring'   = signerad_axel(round(forvantat)),
+        'Historisk förändring' = signerad_axel(round(forvantat)),
         'Avvikelse'           = ifelse(is.na(faktiskt), '–',
                                        signerad_axel(round(faktiskt - forvantat)))
       )
@@ -1611,7 +1618,7 @@ shinyServer(function(input, output, session) {
       transmute(
         'Komponent'          = namn,
         'Faktiskt'           = signerad_axel(round(faktiskt)),
-        !!paste0('Typiskt (median ', manad_historik_ar, ' år)') :=
+        !!paste0('Historiskt (median ', manad_historik_ar, ' år)') :=
           signerad_axel(round(typiskt)),
         'Avvikelse'          = signerad_axel(round(avvikelse))
       )
