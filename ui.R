@@ -420,6 +420,6 @@ shinyUI(
         'samhallsanalys@regiondalarna.se'
       )
     ),
-    julspecial(figur = 'gang_knyte')
+    sasongspynt(app_namn = 'befolkning')
   )
 )
