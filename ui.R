@@ -420,6 +420,6 @@ shinyUI(
         'samhallsanalys@regiondalarna.se'
       )
     ),
-    julspecial(figur = 'gang_graf')
+    julspecial(figur = 'gang_knyte')
   )
 )
